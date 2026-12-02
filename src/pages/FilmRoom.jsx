@@ -169,11 +169,6 @@ export default function FilmRoom({ isProUser }) {
   const [markers, setMarkers] = useState([]);
   const [aiSummaryCopied, setAiSummaryCopied] = useState(false);
 
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiResponse, setAiResponse] = useState("");
-  const [aiError, setAiError] = useState("");
-  const [includeFrameInAi, setIncludeFrameInAi] = useState(true);
-
   const activeColor = isProUser ? strokeColor : "#00ff88";
   const activeWidth = isProUser ? lineWidth : 3;
 
@@ -212,8 +207,6 @@ export default function FilmRoom({ isProUser }) {
     const url = URL.createObjectURL(file);
     setVideoUrl(url);
     setMarkers([]);
-    setAiResponse("");
-    setAiError("");
     clearCanvas();
   };
 
@@ -360,34 +353,28 @@ export default function FilmRoom({ isProUser }) {
     setDraftAnnotation(null);
   };
 
-  const getAnnotatedFrameDataUrl = () => {
+  const exportAnnotatedFrame = () => {
     const video = videoRef.current;
     const drawCanvas = canvasRef.current;
-    if (!drawCanvas) return "";
+    if (!drawCanvas) return;
 
-    const tempCanvas = document.createElement("canvas");
-    tempCanvas.width = drawCanvas.width;
-    tempCanvas.height = drawCanvas.height;
-    const ctx = tempCanvas.getContext("2d");
+    const exportCanvas = document.createElement("canvas");
+    exportCanvas.width = drawCanvas.width;
+    exportCanvas.height = drawCanvas.height;
+    const ctx = exportCanvas.getContext("2d");
 
     ctx.fillStyle = "#111";
-    ctx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+    ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
 
     if (video && videoUrl) {
-      ctx.drawImage(video, 0, 0, tempCanvas.width, tempCanvas.height);
+      ctx.drawImage(video, 0, 0, exportCanvas.width, exportCanvas.height);
     }
 
-    ctx.drawImage(drawCanvas, 0, 0, tempCanvas.width, tempCanvas.height);
-    return tempCanvas.toDataURL("image/png");
-  };
-
-  const exportAnnotatedFrame = () => {
-    const dataUrl = getAnnotatedFrameDataUrl();
-    if (!dataUrl) return;
+    ctx.drawImage(drawCanvas, 0, 0, exportCanvas.width, exportCanvas.height);
 
     const link = document.createElement("a");
     link.download = "dl-motion-lab-analisis.png";
-    link.href = dataUrl;
+    link.href = exportCanvas.toDataURL("image/png");
     link.click();
   };
 
@@ -426,8 +413,7 @@ export default function FilmRoom({ isProUser }) {
       (t) => t.label
     );
     const markerLines = markers.map((m) => `- ${m.time}s: ${m.note}`).join("\n");
-    const candidateSource = recommendedItems.length > 0 ? recommendedItems : catalogItems;
-    const drillLines = candidateSource
+    const drillLines = recommendedItems
       .map((item) => `- [${item.sourceType}] ${item.name} (${item.category}): ${item.summary}`)
       .join("\n");
 
@@ -435,7 +421,9 @@ export default function FilmRoom({ isProUser }) {
       "Diagnóstico técnico de Defensive End (FilmRoom):",
       activeLabels.length ? `Fallos/observaciones: ${activeLabels.join(", ")}` : "Fallos: Sin marcar",
       markers.length ? `Marcas de tiempo:\n${markerLines}` : "Marcas de tiempo: Ninguna",
-      `Drills/Moves disponibles del catálogo:\n${drillLines}`,
+      recommendedItems.length
+        ? `Drills/Moves candidatos del catálogo:\n${drillLines}`
+        : "Drills/Moves candidatos: Ninguno seleccionado",
     ].join("\n\n");
   };
 
@@ -447,76 +435,6 @@ export default function FilmRoom({ isProUser }) {
       setTimeout(() => setAiSummaryCopied(false), 2000);
     } catch {
       setAiSummaryCopied(false);
-    }
-  };
-
-  const handleAnalyzeWithAi = async () => {
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-    if (!apiKey) {
-      setAiError("No se encontró VITE_GEMINI_API_KEY en tu archivo .env (reinicia npm run dev tras guardarlo).");
-      return;
-    }
-
-    setAiLoading(true);
-    setAiError("");
-    setAiResponse("");
-
-    try {
-      const parts = [
-        {
-          text: [
-            "Eres un coach especialista en línea defensiva (Defensive End) y análisis de video.",
-            "Analiza la jugada con base en el contexto y, si hay imagen adjunta, en los trazos, líneas y ángulos marcados sobre el jugador.",
-            "Responde en español de forma clara y directa con:",
-            "1. Diagnóstico técnico prioritario (qué corregir primero y por qué).",
-            "2. Plan recomendado usando únicamente los drills/movimientos disponibles del catálogo.",
-            "3. Cue técnico clave para la siguiente repetición.",
-            "",
-            buildAiPromptPayload(),
-          ].join("\n"),
-        },
-      ];
-
-      if (includeFrameInAi) {
-        const dataUrl = getAnnotatedFrameDataUrl();
-        const base64 = dataUrl.split(",")[1];
-        if (base64) {
-          parts.push({
-            inlineData: {
-              mimeType: "image/png",
-              data: base64,
-            },
-          });
-        }
-      }
-
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts }],
-          }),
-        }
-      );
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error?.message || `Error ${res.status} al consultar Gemini`);
-      }
-
-      const replyText =
-        data?.candidates?.[0]?.content?.parts
-          ?.map((p) => p.text || "")
-          .join("")
-          .trim() || "No se recibió respuesta de la IA.";
-
-      setAiResponse(replyText);
-    } catch (err) {
-      setAiError(err.message || "Error inesperado al analizar con IA.");
-    } finally {
-      setAiLoading(false);
     }
   };
 
@@ -778,7 +696,7 @@ export default function FilmRoom({ isProUser }) {
         />
       </div>
 
-      {/* Panel de Diagnóstico, Recomendación y Coach IA */}
+      {/* Panel de Diagnóstico y Recomendación de Drills */}
       <div
         style={{
           marginTop: "16px",
@@ -789,7 +707,7 @@ export default function FilmRoom({ isProUser }) {
         }}
       >
         <h3 style={{ marginTop: 0, marginBottom: "8px", fontSize: "16px" }}>
-          Diagnóstico Técnico y Coach IA
+          Diagnóstico Técnico y Recomendación
         </h3>
 
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "12px" }}>
@@ -933,79 +851,25 @@ export default function FilmRoom({ isProUser }) {
           </div>
         ) : (
           <p style={{ fontSize: "12px", color: "#888", margin: "6px 0 12px" }}>
-            Selecciona una etiqueta de observación para filtrar drills o movimientos recomendados (o analiza directo con IA).
+            Selecciona una etiqueta de observación para ver drills o movimientos recomendados de tu catálogo.
           </p>
         )}
 
-        {/* Acciones de IA */}
-        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
-          <button
-            type="button"
-            onClick={handleAnalyzeWithAi}
-            disabled={aiLoading}
-            style={{
-              padding: "7px 14px",
-              borderRadius: "6px",
-              border: "1px solid #00ff88",
-              background: aiLoading ? "#222" : "#00ff88",
-              color: aiLoading ? "#aaa" : "#111",
-              fontWeight: "bold",
-              fontSize: "12px",
-              cursor: aiLoading ? "not-allowed" : "pointer",
-            }}
-          >
-            {aiLoading ? "Analizando con IA..." : "Analizar con IA"}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleCopyAiContext}
-            style={{
-              padding: "7px 12px",
-              borderRadius: "6px",
-              border: "1px solid #555",
-              background: "#262626",
-              color: "#fff",
-              fontSize: "12px",
-              cursor: "pointer",
-            }}
-          >
-            {aiSummaryCopied ? "¡Resumen copiado!" : "Copiar contexto"}
-          </button>
-
-          <label style={{ fontSize: "12px", color: "#ccc", display: "inline-flex", alignItems: "center", gap: "6px" }}>
-            <input
-              type="checkbox"
-              checked={includeFrameInAi}
-              onChange={(e) => setIncludeFrameInAi(e.target.checked)}
-            />
-            Incluir frame anotado
-          </label>
-        </div>
-
-        {aiError && (
-          <p style={{ color: "#ff6b6b", fontSize: "12px", marginTop: "8px", marginBottom: 0 }}>
-            {aiError}
-          </p>
-        )}
-
-        {aiResponse && (
-          <div
-            style={{
-              marginTop: "12px",
-              padding: "12px",
-              borderRadius: "6px",
-              background: "#121212",
-              border: "1px solid #2e2e2e",
-              whiteSpace: "pre-line",
-              fontSize: "13px",
-              lineHeight: 1.5,
-              color: "#eaeaea",
-            }}
-          >
-            {aiResponse}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={handleCopyAiContext}
+          style={{
+            padding: "6px 12px",
+            borderRadius: "6px",
+            border: "1px solid #555",
+            background: "#262626",
+            color: "#fff",
+            fontSize: "12px",
+            cursor: "pointer",
+          }}
+        >
+          {aiSummaryCopied ? "¡Resumen copiado para IA!" : "Copiar contexto listo para IA"}
+        </button>
       </div>
     </div>
   );
