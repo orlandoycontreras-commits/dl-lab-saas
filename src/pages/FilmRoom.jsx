@@ -45,6 +45,12 @@ const DIAGNOSTIC_TAGS = [
   },
 ];
 
+const QUICK_AI_QUESTIONS = [
+  "¿Qué counter uso si el OT sobrecorrige afuera?",
+  "¿Cómo corrijo la cadera/pad level en la salida?",
+  "¿Qué drill me recomiendas enfocar hoy?",
+];
+
 function calculateAngleDegrees(vertex, p1, p2) {
   const v1 = { x: p1.x - vertex.x, y: p1.y - vertex.y };
   const v2 = { x: p2.x - vertex.x, y: p2.y - vertex.y };
@@ -152,6 +158,7 @@ function renderAnnotation(ctx, item) {
 export default function FilmRoom({ isProUser }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
+  const chatBottomRef = useRef(null);
 
   const [videoUrl, setVideoUrl] = useState("");
   const [speed, setSpeed] = useState(1);
@@ -168,6 +175,11 @@ export default function FilmRoom({ isProUser }) {
   const [noteText, setNoteText] = useState("");
   const [markers, setMarkers] = useState([]);
   const [aiSummaryCopied, setAiSummaryCopied] = useState(false);
+
+  // Estado del chat interactivo con Gemini
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatInput, setChatInput] = useState("");
+  const [isAiLoading, setIsAiLoading] = useState(false);
 
   const activeColor = isProUser ? strokeColor : "#00ff88";
   const activeWidth = isProUser ? lineWidth : 3;
@@ -194,6 +206,10 @@ export default function FilmRoom({ isProUser }) {
       renderAnnotation(ctx, draftAnnotation);
     }
   }, [annotations, draftAnnotation]);
+
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chatMessages, isAiLoading]);
 
   const clearCanvas = () => {
     setDraftAnnotation(null);
@@ -416,9 +432,15 @@ export default function FilmRoom({ isProUser }) {
     const drillLines = recommendedItems
       .map((item) => `- [${item.sourceType}] ${item.name} (${item.category}): ${item.summary}`)
       .join("\n");
+    const angleLines = annotations
+      .filter((a) => a.type === "angle" && a.vertex && a.p1 && a.p2)
+      .map((a, idx) => `- Ángulo #${idx + 1}: ${calculateAngleDegrees(a.vertex, a.p1, a.p2)}°`)
+      .join("\n");
 
     return [
       "Diagnóstico técnico de Defensive End (FilmRoom):",
+      `Velocidad de reproducción: ${speed}x | Trazos/anotaciones en lienzo: ${annotations.length}`,
+      angleLines ? `Ángulos medidos:\n${angleLines}` : "Ángulos medidos: Ninguno",
       activeLabels.length ? `Fallos/observaciones: ${activeLabels.join(", ")}` : "Fallos: Sin marcar",
       markers.length ? `Marcas de tiempo:\n${markerLines}` : "Marcas de tiempo: Ninguna",
       recommendedItems.length
@@ -436,6 +458,107 @@ export default function FilmRoom({ isProUser }) {
     } catch {
       setAiSummaryCopied(false);
     }
+  };
+
+  const callGeminiChat = async (historyToSend) => {
+    setIsAiLoading(true);
+    try {
+      const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+      if (!apiKey) {
+        setChatMessages([
+          ...historyToSend,
+          {
+            role: "model",
+            text: "No encontré VITE_GEMINI_API_KEY en tu archivo .env. Agrégala y reinicia npm run dev.",
+          },
+        ]);
+        return;
+      }
+
+      const contents = historyToSend.map((msg) => ({
+        role: msg.role,
+        parts: [{ text: msg.text }],
+      }));
+
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
+          apiKey
+        )}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [
+                {
+                  text: [
+                    "Eres un coach especialista de línea defensiva (Defensive End) directo, práctico y exigente.",
+                    "Responde en español claro y sin rodeos.",
+                    "Analiza get-off, pad level/cadera, bend/ángulos, uso de manos/counters y marcas de tiempo.",
+                    "En el diagnóstico inicial sé conciso y accionable; en preguntas de seguimiento responde conversando y manteniendo el contexto de la jugada.",
+                  ].join(" "),
+                },
+              ],
+            },
+            contents,
+            generationConfig: {
+              temperature: 0.35,
+              maxOutputTokens: 450,
+            },
+          }),
+        }
+      );
+
+      const data = await response.json();
+      if (!response.ok) {
+        const apiError = data?.error?.message || `Error HTTP ${response.status}`;
+        setChatMessages([
+          ...historyToSend,
+          { role: "model", text: `Error de Gemini API: ${apiError}` },
+        ]);
+        return;
+      }
+
+      const replyText =
+        data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+        "No se obtuvo respuesta del modelo.";
+
+      setChatMessages([...historyToSend, { role: "model", text: replyText }]);
+    } catch (error) {
+      console.error("Error al consultar Gemini:", error);
+      setChatMessages([
+        ...historyToSend,
+        { role: "model", text: "Error de conexión al hablar con el coach IA." },
+      ]);
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
+
+  const handleStartAiChat = () => {
+    const initialPrompt = [
+      "Analiza esta jugada con el siguiente contexto técnico:",
+      buildAiPromptPayload(),
+      "",
+      "Dame el diagnóstico inicial y dime qué ajustar primero.",
+    ].join("\n");
+
+    const nextHistory = [{ role: "user", text: initialPrompt }];
+    setChatMessages(nextHistory);
+    callGeminiChat(nextHistory);
+  };
+
+  const handleSendChatMessage = (e) => {
+    e.preventDefault();
+    if (!chatInput.trim() || isAiLoading) return;
+
+    const nextHistory = [
+      ...chatMessages,
+      { role: "user", text: chatInput.trim() },
+    ];
+    setChatMessages(nextHistory);
+    setChatInput("");
+    callGeminiChat(nextHistory);
   };
 
   return (
@@ -855,21 +978,254 @@ export default function FilmRoom({ isProUser }) {
           </p>
         )}
 
-        <button
-          type="button"
-          onClick={handleCopyAiContext}
-          style={{
-            padding: "6px 12px",
-            borderRadius: "6px",
-            border: "1px solid #555",
-            background: "#262626",
-            color: "#fff",
-            fontSize: "12px",
-            cursor: "pointer",
-          }}
-        >
-          {aiSummaryCopied ? "¡Resumen copiado para IA!" : "Copiar contexto listo para IA"}
-        </button>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={handleCopyAiContext}
+            style={{
+              padding: "6px 12px",
+              borderRadius: "6px",
+              border: "1px solid #555",
+              background: "#262626",
+              color: "#fff",
+              fontSize: "12px",
+              cursor: "pointer",
+            }}
+          >
+            {aiSummaryCopied ? "¡Resumen copiado para IA!" : "Copiar contexto listo para IA"}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleStartAiChat}
+            disabled={isAiLoading}
+            style={{
+              padding: "6px 14px",
+              borderRadius: "6px",
+              border: "1px solid #00ff88",
+              background: "#00ff88",
+              color: "#111",
+              fontWeight: "bold",
+              fontSize: "12px",
+              cursor: isAiLoading ? "not-allowed" : "pointer",
+              opacity: isAiLoading ? 0.65 : 1,
+            }}
+          >
+            {isAiLoading ? "Analizando con Coach IA..." : "Chatear / Analizar con IA"}
+          </button>
+        </div>
+
+        {/* Burbuja / Chat interactivo con el Coach IA */}
+        {chatMessages.length > 0 && (
+          <div
+            style={{
+              marginTop: "14px",
+              borderRadius: "10px",
+              border: "1px solid #2e473b",
+              background: "#111514",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                padding: "8px 12px",
+                background: "#17221d",
+                borderBottom: "1px solid #25382f",
+              }}
+            >
+              <strong style={{ fontSize: "12px", color: "#00ff88" }}>
+                Coach DE · Sesión Interactiva
+              </strong>
+              <button
+                type="button"
+                onClick={() => setChatMessages([])}
+                style={{
+                  padding: "3px 8px",
+                  borderRadius: "5px",
+                  border: "1px solid #3a4640",
+                  background: "#1b211e",
+                  color: "#bbb",
+                  fontSize: "11px",
+                  cursor: "pointer",
+                }}
+              >
+                Limpiar chat
+              </button>
+            </div>
+
+            <div
+              style={{
+                maxHeight: "290px",
+                overflowY: "auto",
+                padding: "12px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "10px",
+              }}
+            >
+              {chatMessages.map((msg, idx) => {
+                if (idx === 0) {
+                  return (
+                    <div
+                      key={idx}
+                      style={{
+                        alignSelf: "flex-end",
+                        background: "rgba(0, 255, 136, 0.12)",
+                        border: "1px solid rgba(0, 255, 136, 0.35)",
+                        color: "#9effd1",
+                        borderRadius: "999px",
+                        padding: "5px 12px",
+                        fontSize: "11px",
+                      }}
+                    >
+                      Contexto técnico de la jugada enviado al coach
+                    </div>
+                  );
+                }
+
+                const isUser = msg.role === "user";
+                return (
+                  <div
+                    key={idx}
+                    style={{
+                      display: "flex",
+                      justifyContent: isUser ? "flex-end" : "flex-start",
+                      alignItems: "flex-end",
+                      gap: "8px",
+                    }}
+                  >
+                    {!isUser && (
+                      <div
+                        style={{
+                          width: "26px",
+                          height: "26px",
+                          borderRadius: "50%",
+                          background: "rgba(0, 255, 136, 0.16)",
+                          border: "1px solid #00ff88",
+                          color: "#00ff88",
+                          fontSize: "11px",
+                          fontWeight: "bold",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                        }}
+                      >
+                        DE
+                      </div>
+                    )}
+
+                    <div
+                      style={{
+                        maxWidth: "82%",
+                        padding: "9px 12px",
+                        borderRadius: isUser ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
+                        background: isUser ? "#00ff88" : "#1d2220",
+                        color: isUser ? "#111" : "#f1f5f9",
+                        border: isUser ? "none" : "1px solid #2f3834",
+                        fontWeight: isUser ? "bold" : "normal",
+                        fontSize: "13px",
+                        lineHeight: "1.45",
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {msg.text}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {isAiLoading && (
+                <div style={{ fontSize: "12px", color: "#00ff88", paddingLeft: "34px" }}>
+                  El coach está pensando...
+                </div>
+              )}
+              <div ref={chatBottomRef} />
+            </div>
+
+            {/* Preguntas rápidas */}
+            <div
+              style={{
+                padding: "0 12px 8px",
+                display: "flex",
+                gap: "6px",
+                flexWrap: "wrap",
+              }}
+            >
+              {QUICK_AI_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  disabled={isAiLoading}
+                  onClick={() => {
+                    const next = [...chatMessages, { role: "user", text: q }];
+                    setChatMessages(next);
+                    callGeminiChat(next);
+                  }}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "999px",
+                    border: "1px solid #2e3b35",
+                    background: "#181f1c",
+                    color: "#cbd5e1",
+                    fontSize: "11px",
+                    cursor: isAiLoading ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+
+            {/* Caja para contestarle o preguntarle */}
+            <form
+              onSubmit={handleSendChatMessage}
+              style={{
+                display: "flex",
+                gap: "8px",
+                padding: "10px 12px",
+                background: "#0d100f",
+                borderTop: "1px solid #222d28",
+              }}
+            >
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Contéstale al coach o pregúntale sobre esta jugada..."
+                style={{
+                  flex: 1,
+                  padding: "8px 12px",
+                  borderRadius: "8px",
+                  border: "1px solid #33403a",
+                  background: "#161b19",
+                  color: "#fff",
+                  fontSize: "13px",
+                }}
+              />
+              <button
+                type="submit"
+                disabled={isAiLoading || !chatInput.trim()}
+                style={{
+                  padding: "8px 14px",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: "#00ff88",
+                  color: "#111",
+                  fontWeight: "bold",
+                  fontSize: "12px",
+                  cursor: isAiLoading || !chatInput.trim() ? "not-allowed" : "pointer",
+                  opacity: isAiLoading || !chatInput.trim() ? 0.5 : 1,
+                }}
+              >
+                Enviar
+              </button>
+            </form>
+          </div>
+        )}
       </div>
     </div>
   );
