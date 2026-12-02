@@ -1,10 +1,10 @@
 export default function Navbar({ activeTab, setActiveTab, isProUser, setIsProUser }) {
   const tabs = [
     { id: "film", label: "Analizador" },
-    { id: "drills", label: "Drills y Técnica" },
-    { id: "passrush", label: "Pass Rush" },
-    { id: "rundefense", label: "Contra Carrera" },
-    { id: "fronts", label: "Frentes y Gaps" },
+    //{ id: "drills", label: "Drills y Técnica" },
+    //{ id: "passrush", label: "Pass Rush" },
+    //{ id: "rundefense", label: "Contra Carrera" },
+    //{ id: "fronts", label: "Frentes y Gaps" },
   ];
 
   return (

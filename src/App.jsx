@@ -1,10 +1,11 @@
 import { useState } from "react";
 import Navbar from "./components/Navbar";
 import FilmRoom from "./pages/FilmRoom";
-import DrillsLibrary from "./pages/DrillsLibrary";
-import PassRush from "./pages/PassRush";
-import RunDefense from "./pages/RunDefense";
-import FrontsAndGaps from "./pages/FrontsAndGaps";
+//import DrillsLibrary from "./pages/DrillsLibrary";
+//import PassRush from "./pages/PassRush";
+
+//import RunDefense from "./pages/RunDefense";
+//import FrontsAndGaps from "./pages/FrontsAndGaps";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("film");
